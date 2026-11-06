@@ -8,6 +8,7 @@
 #                                      .env do CI ghi từ secret SERVER_ENV, script này không đụng)
 # Luôn đẩy kèm ci-deploy.sh và cài key CI (~/.ssh/backlog-ci.pub) vào authorized_keys với
 # command= khoá, nên ci-deploy.sh trên server không bao giờ lệch bản local.
+# Cũng đẩy backup-db.sh và cài cron backup DB mỗi đêm.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -50,7 +51,12 @@ echo "==> Đẩy cấu hình"
 scp -i "$KEY_FILE" -q docker-compose.prod.yml "ubuntu@$IP:backlog/docker-compose.yml"
 scp -i "$KEY_FILE" -q Caddyfile "ubuntu@$IP:backlog/Caddyfile"
 scp -i "$KEY_FILE" -q ci-deploy.sh "ubuntu@$IP:backlog/ci-deploy.sh"
-"${SSH[@]}" 'chmod +x backlog/ci-deploy.sh'
+scp -i "$KEY_FILE" -q backup-db.sh "ubuntu@$IP:backlog/backup-db.sh"
+"${SSH[@]}" 'chmod +x backlog/ci-deploy.sh backlog/backup-db.sh'
+
+# Backup DB mỗi đêm 02:00 giờ VN (server chạy UTC). Idempotent.
+CRON_LINE='0 19 * * * /home/ubuntu/backlog/backup-db.sh >> /home/ubuntu/backlog/backups/backup.log 2>&1'
+"${SSH[@]}" "mkdir -p -m 700 backlog/backups && { crontab -l 2>/dev/null | grep -vF backup-db.sh; echo '$CRON_LINE'; } | crontab -"
 
 # .env: nguồn chuẩn là secret SERVER_ENV (CI ghi qua `ci-deploy.sh env`). Chỉ ghi đè khi
 # PUSH_ENV=1 hoặc server chưa có .env (lần đầu — `env` của CI cần .env sẵn để so POSTGRES_*).

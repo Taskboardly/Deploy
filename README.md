@@ -57,7 +57,7 @@ SKIP_BUILD=1 PUSH_ENV=1 ./deploy.sh  # ghi đè .env trên server bằng .env.pr
 ```
 
 Bình thường dùng CI (push vào `dev`); `deploy.sh` dành cho lần đầu và khi đổi `Caddyfile`,
-compose hoặc `ci-deploy.sh` (script luôn đẩy kèm 3 file này và cài key CI).
+compose, `ci-deploy.sh` hoặc `backup-db.sh` (script luôn đẩy kèm các file này, cài key CI và cron backup).
 `.env` trên server do CI quản lý từ secret `SERVER_ENV`; `deploy.sh` **không** ghi đè
 trừ khi `PUSH_ENV=1` hoặc server chưa có `.env` (lần đầu).
 
@@ -72,8 +72,39 @@ cd backlog
 docker compose ps
 docker compose logs -f api
 docker compose exec postgres psql -U backlog backlog
-docker compose exec postgres pg_dump -U backlog backlog | gzip > backup.sql.gz
+./backup-db.sh                                   # backup DB ngay (dump + đẩy S3)
 ```
+
+## Backup database
+
+`backup-db.sh` dump Postgres (`pg_dump -Fc`) ra `~/backlog/backups/`, đọc lại cả file để chắc dump không cụt, rồi:
+
+| Khi nào | Lệnh | Lưu ở đâu |
+|---|---|---|
+| Mỗi đêm 02:00 giờ VN (cron do `deploy.sh` cài) | `backup-db.sh` | 3 bản local + `s3://taskboardly-uploads/backups/db/` |
+| Trước mỗi lần CI chạy image api mới | `backup-db.sh predeploy` | 5 bản local (không đẩy S3, deploy không phụ thuộc S3) |
+
+Dump fail thì CI dừng trước khi đổi image. Log cron: `~/backlog/backups/backup.log`.
+
+Cấu hình một lần trên Console:
+
+1. **IAM → Roles → `taskboardly-ec2-s3`**: thêm quyền `s3:PutObject`, `s3:GetObject` trên
+   `arn:aws:s3:::taskboardly-uploads/backups/*` (bỏ qua nếu policy hiện tại đã phủ cả bucket).
+2. **S3 → `taskboardly-uploads` → Management → Create lifecycle rule**: prefix `backups/`,
+   *Expire current versions of objects* sau 30 ngày.
+
+Khôi phục (trên server, trong `~/backlog`):
+
+```bash
+# Bản trên S3 → tải về (bỏ qua nếu dùng bản local trong backups/)
+docker run --rm -v "$PWD/backups:/backups" public.ecr.aws/aws-cli/aws-cli \
+  s3 cp s3://taskboardly-uploads/backups/db/<file>.dump /backups/ --region ap-southeast-2
+docker compose stop api
+docker compose exec -T postgres pg_restore -U backlog -d backlog --clean --if-exists < backups/<file>.dump
+docker compose start api
+```
+
+Migration hỏng sau deploy: `rollback api` (image cũ) rồi khôi phục bản `*-predeploy.dump` mới nhất.
 
 ## Lưu ý
 

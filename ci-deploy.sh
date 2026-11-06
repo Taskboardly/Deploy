@@ -19,6 +19,8 @@ case "${action:-}" in
   up)
     [[ "${tag:-}" =~ ^[0-9a-f]{7,40}$ ]] || { echo "tag không hợp lệ" >&2; exit 2; }
     docker image inspect "$image:$tag" >/dev/null
+    # Migration chạy lúc api khởi động và rollback không trả lại schema → dump DB trước
+    [ "$service" = api ] && ./backup-db.sh predeploy
     current=$(docker inspect --format '{{.Image}}' "backlog-$service-1" 2>/dev/null || true)
     [ -n "$current" ] && docker tag "$current" "$image:previous"
     docker tag "$image:$tag" "$image:latest"

@@ -1,0 +1,26 @@
+# HTTPS tự động (Let's Encrypt) cho {$DOMAIN}. FE và BE chung một origin nên
+# cookie refreshToken (secure, sameSite=none) và socket.io chạy không cần CORS.
+{$DOMAIN} {
+	encode zstd gzip
+
+	@backend path /api/* /uploads/* /socket.io/*
+	handle @backend {
+		# Trần body: upload tối đa 10 file × 10MB (+ overhead multipart). Body
+		# lớn hơn bị cắt ở Caddy, không chiếm RAM của Node (multer giữ file trong RAM).
+		request_body {
+			max_size 105MB
+		}
+		reverse_proxy api:3000
+	}
+
+	handle {
+		request_body {
+			max_size 10MB
+		}
+		reverse_proxy fe:3000
+	}
+}
+
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}

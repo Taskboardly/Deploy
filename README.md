@@ -1,0 +1,127 @@
+# Deploy Taskboardly lên AWS (EC2 + Docker Compose)
+
+```
+Internet ──443──▶ Caddy (HTTPS tự động)
+                   ├─ /api/* /uploads/* /socket.io/* ─▶ api  (NestJS, migrate khi khởi động)
+                   └─ còn lại ─────────────────────────▶ fe   (Next.js)
+                  api ─▶ postgres 16, redis 7  (chỉ trong mạng docker, không mở port)
+```
+
+Một EC2 `t3.micro` (1 GB RAM + 2 GB swap), Ubuntu 24.04, region Sydney `ap-southeast-2` (free plan khoá project ở Sydney, đổi region phải nâng gói).
+FE và BE chung một origin nên cookie đăng nhập và websocket chạy không cần CORS.
+Domain mặc định là `<ip-gạch-ngang>.sslip.io` (miễn phí, có HTTPS) — đổi bằng `DOMAIN=...`.
+
+## Chi phí ước tính (trừ vào credit $100)
+
+| Khoản | /tháng |
+|---|---|
+| EC2 t3.micro (Sydney) | ~$9.6 |
+| EBS gp3 20 GB | ~$1.9 |
+| Public IPv4 (Elastic IP) | ~$3.6 |
+| **Tổng** | **~$15** → đủ ~6 tháng |
+
+`t3.small` (2 GB) mượt hơn nhưng ~$25/tháng (~4 tháng). Đổi: Stop instance → Actions → Instance settings → Change instance type → Start.
+
+## Lần đầu — tạo EC2 trên Console
+
+1. Đảm bảo đang ở region **Asia Pacific (Sydney) ap-southeast-2** (URL có `region=ap-southeast-2`).
+2. **EC2 → Key pairs → Actions → Import key pair**: tên `backlog`, dán nội dung `~/.ssh/backlog-aws.pub`.
+3. **EC2 → Launch instance**:
+   - Name: `backlog`
+   - AMI: **Ubuntu Server 24.04 LTS**, kiến trúc **64-bit (x86)**
+   - Instance type: **t3.micro**
+   - Key pair: `backlog`
+   - Network settings → Create security group: ☑ SSH *từ My IP*, ☑ HTTPS, ☑ HTTP từ Internet
+   - Storage: **20 GiB gp3**
+   - Advanced details → **User data**: dán toàn bộ `server-init.sh`
+   - Launch instance
+4. **EC2 → Elastic IPs → Allocate Elastic IP address** → chọn IP vừa tạo → **Associate** với instance `backlog`.
+5. Ở nhà cung cấp domain: tạo **A record** trỏ domain về Elastic IP.
+6. Đợi DNS cập nhật (`dig +short <domain>` ra đúng IP), rồi:
+
+```bash
+cd deploy
+IP=<elastic-ip> DOMAIN=<domain> ./deploy.sh   # build local, đẩy lên, chạy compose (~10 phút)
+```
+
+Hoặc tự động hoàn toàn bằng AWS CLI: `./provision.sh && ./deploy.sh`.
+
+## Cập nhật code
+
+```bash
+./deploy.sh                       # build lại cả 2
+ONLY=api ./deploy.sh              # chỉ BE
+ONLY=fe ./deploy.sh               # chỉ FE
+SKIP_BUILD=1 ./deploy.sh          # chỉ đổi Caddyfile / compose / ci-deploy.sh
+SKIP_BUILD=1 PUSH_ENV=1 ./deploy.sh  # ghi đè .env trên server bằng .env.prod
+```
+
+Bình thường dùng CI (push vào `dev`); `deploy.sh` dành cho lần đầu và khi đổi `Caddyfile`,
+compose hoặc `ci-deploy.sh` (script luôn đẩy kèm 3 file này và cài key CI).
+`.env` trên server do CI quản lý từ secret `SERVER_ENV`; `deploy.sh` **không** ghi đè
+trừ khi `PUSH_ENV=1` hoặc server chưa có `.env` (lần đầu).
+
+`deploy/.env.prod` sinh bởi `make-env.sh`: secret JWT + mật khẩu DB tạo 1 lần và giữ nguyên,
+key Brevo / Anthropic / Google copy từ `BE/.env`. **Không commit file này.**
+
+## Vận hành
+
+```bash
+ssh -i ~/.ssh/backlog-aws ubuntu@$(cat .server-ip)
+cd backlog
+docker compose ps
+docker compose logs -f api
+docker compose exec postgres psql -U backlog backlog
+docker compose exec postgres pg_dump -U backlog backlog | gzip > backup.sql.gz
+```
+
+## Lưu ý
+
+- Google login: thêm `https://<domain>` vào *Authorized JavaScript origins* của OAuth client.
+- Email (Brevo): link trong mail dùng `FRONTEND_URL` = `https://<domain>`.
+- SSH chỉ mở cho IP lúc chạy `provision.sh`; đổi mạng thì sửa rule port 22 trong security group `backlog-sg`.
+- File upload lưu ở S3 bucket `taskboardly-uploads` (`STORAGE_DRIVER=s3`), EC2 ghi bằng IAM role `taskboardly-ec2-s3` (không có access key trong `.env`; hop limit metadata = 2 để container lấy được credential). Chỉ `avatars/*` public; `attachments/*` private, tải qua link presigned. File mới nằm theo chủ sở hữu: `attachments/<mã card>/<uuid>.ext`, `avatars/<user id>/<uuid>.ext`; file cũ giữ nguyên chỗ cũ vì DB lưu key từng file.
+- Dừng tốn tiền: Stop instance (vẫn tính EBS + IP ~$5.5/tháng); xoá hẳn: terminate instance + release Elastic IP.
+
+## CI/CD (GitHub Actions)
+
+Mỗi repo (`backlog-be`, `backlog-fe`) có `.github/workflows/ci-cd.yml`:
+
+| Sự kiện | Chạy |
+|---|---|
+| PR vào `dev` | CI: lint → type check → unit test → build |
+| Push / merge vào `dev` | CI, rồi **deploy** service đó lên EC2 |
+| Actions → CI/CD → *Run workflow* | Như push (deploy lại tay) |
+
+Deploy: build image trên runner → `docker save | gzip` qua SSH → (BE) `ci-deploy.sh env` ghi `.env`
+từ secret `SERVER_ENV` → `ci-deploy.sh up` chạy image mới (giữ bản cũ là `:previous`, `.env.previous`)
+→ health check qua HTTPS → lỗi thì `ci-deploy.sh rollback` (api: trả cả `.env` cũ).
+`GET /api/v1/health` trả **503** khi Postgres hoặc Redis down (body vẫn có `services`), nên
+`curl -f` trong CI fail và rollback đúng; chỉ 200 khi mọi dependency `up`.
+
+Key SSH của CI: tạo một lần `ssh-keygen -t ed25519 -N '' -C backlog-ci -f ~/.ssh/backlog-ci`;
+`deploy.sh` tự thêm `backlog-ci.pub` vào `authorized_keys` trên server với
+`command="/home/ubuntu/backlog/ci-deploy.sh",no-pty,...` — chỉ chạy được `load|up|env|rollback`,
+không mở shell. Sửa `ci-deploy.sh` → chạy `SKIP_BUILD=1 ./deploy.sh` để đẩy bản mới lên.
+Port 22 trong security group phải mở cho GitHub runner (IP động → `0.0.0.0/0`); an toàn nhờ
+key CI bị khoá command và Ubuntu AMI tắt `PasswordAuthentication`.
+`env` từ chối nội dung không phải `KEY=VALUE`, thiếu `DOMAIN`/`POSTGRES_*`/`JWT_*`, hoặc đổi
+`POSTGRES_USER|PASSWORD|DB` (Postgres chỉ đọc lúc tạo volume — đổi là api mất kết nối DB), hoặc lệch
+`STORAGE_DRIVER` với server (đổi driver phải chuyển file; sửa `.env` trên server rồi cập nhật `SERVER_ENV` cho khớp).
+
+Cấu hình mỗi repo (Settings → Secrets and variables → Actions):
+
+| Loại | Tên | Giá trị |
+|---|---|---|
+| Secret | `EC2_HOST` | IP server |
+| Secret | `EC2_SSH_KEY` | nội dung `~/.ssh/backlog-ci` (private key) |
+| Secret (BE) | `SERVER_ENV` | toàn bộ `deploy/.env.prod` — **nguồn chuẩn** của `.env` trên server |
+| Variable | `APP_URL` | `https://<domain>` |
+| Variable (FE, tuỳ chọn) | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | OAuth client id |
+
+Rollback tay: `ssh -i ~/.ssh/backlog-aws ubuntu@<ip> 'SSH_ORIGINAL_COMMAND="rollback api" backlog/ci-deploy.sh'`.
+Đổi cấu hình server (key API, Client ID...): sửa `BE/.env` → `./make-env.sh <domain>` →
+`xclip -selection clipboard < .env.prod` → dán vào secret `SERVER_ENV` của repo BE →
+Actions → CI/CD → *Run workflow* trên `dev`. Đổi `DOMAIN` còn phải restart caddy (`deploy.sh`).
+`deploy.sh` không ghi đè `.env` (trừ `PUSH_ENV=1`), nên không lo lệch với `SERVER_ENV`; nếu dùng
+`PUSH_ENV=1` thì nhớ dán lại `.env.prod` vào secret để hai bên khớp.

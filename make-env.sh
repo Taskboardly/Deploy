@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sinh deploy/.env.prod cho server. Chạy lại không đổi secret cũ (JWT, mật khẩu DB):
-# chỉ tạo mới khi file chưa có. Key bên thứ ba (Brevo, Anthropic, Google) copy từ BE/.env.
+# chỉ tạo mới khi file chưa có. Key bên thứ ba (Brevo, AI, Google) copy từ BE/.env.
 # Dùng: ./make-env.sh <domain>     vd: ./make-env.sh 13-212-10-20.sslip.io
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -52,9 +52,14 @@ MAIL_SENDER_EMAIL=$(from_src MAIL_SENDER_EMAIL)
 MAIL_SENDER_NAME=$(from_src MAIL_SENDER_NAME)
 GOOGLE_CLIENT_ID=$(from_src GOOGLE_CLIENT_ID)
 
-AI_PROVIDER=claude
+# AI_PROVIDER: claude | gemini | openai-compatible — lấy theo BE/.env (trống → claude).
+AI_PROVIDER=$(from_src AI_PROVIDER)
 ANTHROPIC_API_KEY=$(from_src ANTHROPIC_API_KEY)
 ANTHROPIC_WORKSPACE_ID=$(from_src ANTHROPIC_WORKSPACE_ID)
+# Key + endpoint cho gemini / openai-compatible (gemini để trống AI_BASE_URL).
+AI_API_KEY=$(from_src AI_API_KEY)
+AI_BASE_URL=$(from_src AI_BASE_URL)
+# Trống → model mặc định theo provider (claude-opus-5-5 / gemini-2.5-flash).
 AI_MODEL=$(from_src AI_MODEL)
 AI_MODEL_LIGHT=$(from_src AI_MODEL_LIGHT)
 AI_MAX_OUTPUT_TOKENS=$(from_src AI_MAX_OUTPUT_TOKENS)

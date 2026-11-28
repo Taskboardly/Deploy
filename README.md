@@ -75,6 +75,12 @@ docker compose exec postgres psql -U backlog backlog
 ./backup-db.sh                                   # backup DB ngay (dump + đẩy S3)
 ```
 
+**Log lỗi:** API ghi lỗi (5xx, lỗi dịch vụ ngoài) vào `error.log` trong volume `backlog_logs_data`. CloudWatch Agent
+(`cloudwatch-agent.json`, `deploy.sh` cài) đẩy lên log group `/taskboardly/api/error` (giữ 30 ngày). Metric filter
+`api-errors` → alarm `taskboardly-api-errors` (≥ 1 lỗi/5 phút) → SNS `taskboardly-alerts` → email. Role cần
+`CloudWatchAgentServerPolicy`. Xem lỗi: CloudWatch → Logs Insights, chọn log group:
+`fields @timestamp, context, message | sort @timestamp desc | limit 20`.
+
 ## Backup database
 
 `backup-db.sh` dump Postgres (`pg_dump -Fc`) ra `~/backlog/backups/`, đọc lại cả file để chắc dump không cụt, rồi:
@@ -121,7 +127,8 @@ Xong thì *Detach* → *Delete volume*. Ổ phục hồi trùng LABEL/UUID ổ g
 
 **Mất cả server:** launch từ AMI (t3.micro, key `taskboardly`, SG `launch-wizard-1`, IAM profile `taskboardly-ec2-s3`,
 metadata **V2 only, hop limit 2**) → associate Elastic IP `16.176.125.226` → khôi phục dump mới nhất từ S3 →
-chạy lại workflow deploy BE/FE → kiểm tra `/api/v1/health` và `crontab -l`.
+chạy lại workflow deploy BE/FE → `SKIP_BUILD=1 ./deploy.sh` (AMI tạo trước khi có CloudWatch Agent) →
+kiểm tra `/api/v1/health` và `crontab -l`.
 
 **Diễn tập** (DB tạm, không đụng DB thật):
 

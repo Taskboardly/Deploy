@@ -1,0 +1,17 @@
+{
+  "agent": { "run_as_user": "root", "region": "ap-southeast-2" },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/lib/docker/volumes/backlog_logs_data/_data/error.log",
+            "log_group_name": "/taskboardly/api/error",
+            "log_stream_name": "{instance_id}",
+            "retention_in_days": 30
+          }
+        ]
+      }
+    }
+  }
+}

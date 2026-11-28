@@ -8,7 +8,7 @@
 #                                      .env do CI ghi từ secret SERVER_ENV, script này không đụng)
 # Luôn đẩy kèm ci-deploy.sh và cài key CI (~/.ssh/backlog-ci.pub) vào authorized_keys với
 # command= khoá, nên ci-deploy.sh trên server không bao giờ lệch bản local.
-# Cũng đẩy backup-db.sh và cài cron backup DB mỗi đêm.
+# Cũng đẩy backup-db.sh và cài cron backup DB mỗi đêm, cài CloudWatch Agent đẩy error.log của API.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -80,6 +80,19 @@ fi
 
 echo "==> Khởi động"
 "${SSH[@]}" 'cd backlog && docker compose up -d --remove-orphans && docker image prune -f >/dev/null && docker compose ps'
+
+# CloudWatch Agent: error.log của API → log group /taskboardly/api/error. Idempotent, lỗi không chặn deploy.
+# Cần role EC2 có CloudWatchAgentServerPolicy; metric filter, alarm, SNS tạo trên Console (README).
+echo "==> CloudWatch Agent"
+scp -i "$KEY_FILE" -q cloudwatch-agent.json "ubuntu@$IP:/tmp/amazon-cloudwatch-agent.json"
+"${SSH[@]}" 'set -e; CWA=/opt/aws/amazon-cloudwatch-agent
+  if [ ! -x $CWA/bin/amazon-cloudwatch-agent-ctl ]; then
+    curl -fsSLo /tmp/cwa.deb https://amazoncloudwatch-agent-ap-southeast-2.s3.ap-southeast-2.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
+    sudo dpkg -i /tmp/cwa.deb >/dev/null && rm -f /tmp/cwa.deb
+  fi
+  sudo $CWA/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/tmp/amazon-cloudwatch-agent.json >/dev/null
+  sudo $CWA/bin/amazon-cloudwatch-agent-ctl -a status | grep -q "\"status\": \"running\""' \
+  || echo "(!) CloudWatch Agent lỗi — xem /opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log"
 
 echo
 echo "Xong: https://$DOMAIN"

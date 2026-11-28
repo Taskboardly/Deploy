@@ -76,7 +76,7 @@ docker compose exec postgres psql -U backlog backlog
 ```
 
 **Log lỗi:** API ghi lỗi (5xx, lỗi dịch vụ ngoài) vào `error.log` trong volume `backlog_logs_data`. CloudWatch Agent
-(`cloudwatch-agent.json`, `deploy.sh` cài) đẩy lên log group `/taskboardly/api/error` (giữ 30 ngày). Metric filter
+(`cloudwatch-agent.json`, `deploy.sh` cài) đo RAM, swap, ổ `/` (namespace `CWAgent`) và đẩy lên log group `/taskboardly/api/error` (giữ 30 ngày). Metric filter
 `api-errors` → alarm `taskboardly-api-errors` (≥ 1 lỗi/5 phút) → SNS `taskboardly-alerts` → email. Role cần
 `CloudWatchAgentServerPolicy`. Xem lỗi: CloudWatch → Logs Insights, chọn log group:
 `fields @timestamp, context, message | sort @timestamp desc | limit 20`.

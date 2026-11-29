@@ -81,6 +81,10 @@ docker compose exec postgres psql -U backlog backlog
 `CloudWatchAgentServerPolicy`. Xem lỗi: CloudWatch → Logs Insights, chọn log group:
 `fields @timestamp, context, message | sort @timestamp desc | limit 20`.
 
+**Tự phục hồi:** alarm EC2 `taskboardly-recover-system` (host hỏng → Recover), `taskboardly-reboot-instance` (OS treo → Reboot).
+`watchdog.sh` (cron root mỗi phút, `/etc/cron.d/taskboardly-watchdog`): api không trả lời health 3 phút liền → restart,
+tối đa 1 lần/30 phút, ghi `context: Watchdog` vào `error.log` (→ email). Log: `/var/log/taskboardly-watchdog.log`.
+
 ## Backup database
 
 `backup-db.sh` dump Postgres (`pg_dump -Fc`) ra `~/backlog/backups/`, đọc lại cả file để chắc dump không cụt, rồi:

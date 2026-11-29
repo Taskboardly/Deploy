@@ -8,7 +8,8 @@
 #                                      .env do CI ghi từ secret SERVER_ENV, script này không đụng)
 # Luôn đẩy kèm ci-deploy.sh và cài key CI (~/.ssh/backlog-ci.pub) vào authorized_keys với
 # command= khoá, nên ci-deploy.sh trên server không bao giờ lệch bản local.
-# Cũng đẩy backup-db.sh và cài cron backup DB mỗi đêm, cài CloudWatch Agent đẩy error.log của API.
+# Cũng đẩy backup-db.sh và cài cron backup DB mỗi đêm, watchdog.sh (cron mỗi phút restart api treo),
+# cài CloudWatch Agent đẩy error.log của API.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -52,7 +53,12 @@ scp -i "$KEY_FILE" -q docker-compose.prod.yml "ubuntu@$IP:backlog/docker-compose
 scp -i "$KEY_FILE" -q Caddyfile "ubuntu@$IP:backlog/Caddyfile"
 scp -i "$KEY_FILE" -q ci-deploy.sh "ubuntu@$IP:backlog/ci-deploy.sh"
 scp -i "$KEY_FILE" -q backup-db.sh "ubuntu@$IP:backlog/backup-db.sh"
-"${SSH[@]}" 'chmod +x backlog/ci-deploy.sh backlog/backup-db.sh'
+scp -i "$KEY_FILE" -q watchdog.sh "ubuntu@$IP:backlog/watchdog.sh"
+"${SSH[@]}" 'chmod +x backlog/ci-deploy.sh backlog/backup-db.sh backlog/watchdog.sh'
+
+# Watchdog API mỗi phút (root: cần docker + ghi error.log trong volume). Idempotent.
+"${SSH[@]}" "printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
+  '* * * * * root /home/ubuntu/backlog/watchdog.sh' | sudo tee /etc/cron.d/taskboardly-watchdog >/dev/null"
 
 # Backup DB mỗi đêm 02:00 giờ VN (server chạy UTC). Idempotent.
 CRON_LINE='0 19 * * * /home/ubuntu/backlog/backup-db.sh >> /home/ubuntu/backlog/backups/backup.log 2>&1'

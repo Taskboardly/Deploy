@@ -38,13 +38,13 @@ case "${action:-}" in
     head -c 65536 | tr -d '\r' >"$new"
     bad=$(grep -nvE '^([A-Z_][A-Z0-9_]*=.*|#.*|)$' "$new" | cut -d: -f1 | tr '\n' ' ' || true)
     [ -z "$bad" ] || { echo "SERVER_ENV sai định dạng KEY=VALUE ở dòng: $bad" >&2; exit 2; }
-    for key in DOMAIN POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB JWT_ACCESS_SECRET JWT_REFRESH_SECRET; do
+    for key in DOMAIN DB_HOST POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB JWT_ACCESS_SECRET JWT_REFRESH_SECRET; do
       grep -qE "^$key=." "$new" || { echo "SERVER_ENV thiếu $key" >&2; exit 2; }
     done
-    # Postgres chỉ đọc mật khẩu lúc khởi tạo volume — đổi ở đây là api mất kết nối DB
-    for key in POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB; do
+    # Mật khẩu/DB phải đổi trong chính DB (RDS: ALTER ROLE) — đổi ở đây là api mất kết nối DB
+    for key in DB_HOST POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB; do
       [ "$(grep -E "^$key=" .env | cut -d= -f2-)" = "$(grep -E "^$key=" "$new" | cut -d= -f2-)" ] \
-        || { echo "Không đổi $key qua CI (phải đổi cả trong Postgres)" >&2; exit 2; }
+        || { echo "Không đổi $key qua CI (sửa .env trên server + trong DB trước, rồi mới cập nhật SERVER_ENV)" >&2; exit 2; }
     done
     # Đổi driver phải chuyển file giữa 2 nơi — SERVER_ENV cũ không được âm thầm kéo production về driver khác
     [ "$(grep -E '^STORAGE_DRIVER=' .env | cut -d= -f2-)" = "$(grep -E '^STORAGE_DRIVER=' "$new" | cut -d= -f2-)" ] \

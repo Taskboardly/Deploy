@@ -18,15 +18,26 @@ esac
 env_val() { grep -E "^$1=" .env | tail -1 | cut -d= -f2-; }
 user=$(env_val POSTGRES_USER)
 db=$(env_val POSTGRES_DB)
+host=$(env_val DB_HOST)
 
 mkdir -p backups
 name="backlog-$(date -u +%Y%m%dT%H%M%SZ)-$label.dump"
 tmp="backups/.$name.tmp"
 trap 'rm -f "$tmp"' EXIT
 
-docker compose exec -T postgres pg_dump -U "$user" -Fc "$db" >"$tmp"
-# Đọc lại toàn bộ dump: bản cụt (hết đĩa, postgres chết giữa chừng) fail ở đây thay vì lúc cần khôi phục
-docker compose exec -T postgres pg_restore -f /dev/null <"$tmp"
+if [ -n "$host" ]; then
+  # RDS: client pg 16 trong container, TLS kiểm chứng chỉ; mật khẩu qua biến môi trường, không lên dòng lệnh
+  export PGPASSWORD; PGPASSWORD=$(env_val POSTGRES_PASSWORD)
+  docker run --rm -e PGPASSWORD -v "$PWD/rds-ca.pem:/rds-ca.pem:ro" postgres:16-alpine \
+    pg_dump -Fc "host=$host dbname=$db user=$user sslmode=verify-full sslrootcert=/rds-ca.pem" >"$tmp"
+  check=(docker run --rm -i postgres:16-alpine pg_restore -f /dev/null)
+else
+  # Postgres cũ trong compose (trước khi chuyển RDS / sau khi quay lại)
+  docker compose exec -T postgres pg_dump -U "$user" -Fc "$db" >"$tmp"
+  check=(docker compose exec -T postgres pg_restore -f /dev/null)
+fi
+# Đọc lại toàn bộ dump: bản cụt (hết đĩa, DB chết giữa chừng) fail ở đây thay vì lúc cần khôi phục
+"${check[@]}" <"$tmp"
 mv "$tmp" "backups/$name"
 echo "$(date -u +%FT%TZ) dump backups/$name ($(du -h "backups/$name" | cut -f1))"
 

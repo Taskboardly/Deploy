@@ -4,7 +4,7 @@
 Internet ──443──▶ Caddy (HTTPS tự động)
                    ├─ /api/* /uploads/* /socket.io/* ─▶ api  (NestJS, migrate khi khởi động)
                    └─ còn lại ─────────────────────────▶ fe   (Next.js)
-                  api ─▶ postgres 16, redis 7  (chỉ trong mạng docker, không mở port)
+                  api ─▶ redis 7 (mạng docker) · RDS PostgreSQL 16 (private subnet, TLS, chỉ SG của EC2 vào được)
 ```
 
 Một EC2 `t3.micro` (1 GB RAM + 2 GB swap), Ubuntu 24.04, region Sydney `ap-southeast-2` (free plan khoá project ở Sydney, đổi region phải nâng gói).
@@ -71,9 +71,14 @@ ssh -i ~/.ssh/backlog-aws ubuntu@$(cat .server-ip)
 cd backlog
 docker compose ps
 docker compose logs -f api
-docker compose exec postgres psql -U backlog backlog
+docker run --rm -it -v $PWD/rds-ca.pem:/rds-ca.pem:ro postgres:16-alpine psql "host=$(grep ^DB_HOST= .env | cut -d= -f2) dbname=backlog user=backlog sslmode=verify-full sslrootcert=/rds-ca.pem"   # psql vào RDS
 ./backup-db.sh                                   # backup DB ngay (dump + đẩy S3)
+./rds-check.sh [db]                              # thử kết nối RDS bằng image api (Prisma + pg)
 ```
+
+**DB:** RDS `taskboardly-drill` (db.t4g.micro, Single-AZ 2b, mã hoá, deletion protection, backup tự động 1 ngày lúc 17:00 UTC,
+bảo trì CN 18:00 UTC). `.env`: `DB_HOST` = endpoint, `POSTGRES_PASSWORD` = mật khẩu user `backlog` trên RDS.
+Kết nối bắt buộc TLS (`default.postgres16`), CA `rds-ca.pem` do `deploy.sh` tải về.
 
 **Log lỗi:** API ghi lỗi (5xx, lỗi dịch vụ ngoài) vào `error.log` trong volume `backlog_logs_data`. CloudWatch Agent
 (`cloudwatch-agent.json`, `deploy.sh` cài) đo RAM, swap, ổ `/` (namespace `CWAgent`) và đẩy lên log group `/taskboardly/api/error` (giữ 30 ngày). Metric filter
@@ -87,7 +92,7 @@ tối đa 1 lần/30 phút, ghi `context: Watchdog` vào `error.log` (→ email)
 
 ## Backup database
 
-`backup-db.sh` dump Postgres (`pg_dump -Fc`) ra `~/backlog/backups/`, đọc lại cả file để chắc dump không cụt, rồi:
+`backup-db.sh` dump DB (`pg_dump -Fc`, từ RDS nếu `.env` có `DB_HOST`) ra `~/backlog/backups/`, đọc lại cả file để chắc dump không cụt, rồi:
 
 | Khi nào | Lệnh | Lưu ở đâu |
 |---|---|---|
@@ -110,9 +115,15 @@ Lệnh chạy trên server trong `~/backlog` (ssh hoặc EC2 → Connect → EC2
 ```bash
 DUMP=backups/<file>.dump
 docker compose stop api
-docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < "$DUMP"
+docker run --rm -it -v $PWD/rds-ca.pem:/rds-ca.pem:ro -v $PWD/backups:/backups:ro postgres:16-alpine pg_restore --clean --if-exists --no-owner --no-privileges -d "host=$(grep ^DB_HOST= .env | cut -d= -f2) dbname=backlog user=backlog sslmode=verify-full sslrootcert=/rds-ca.pem" /$DUMP
 docker compose start api
 ```
+
+Ngoài dump: RDS → *Restore to point in time* (trong 1 ngày) tạo instance mới → đổi `DB_HOST` trong `.env` → `docker compose up -d api`.
+
+**Quay về Postgres trên EC2** (volume cũ còn giữ): khôi phục `docker-compose.yml` và `.env` bản trước khi chuyển RDS
+(`*.before-rds`), `docker compose --profile local-db up -d postgres`, rồi `docker compose up -d api`.
+Mất dữ liệu ghi sau lúc chuyển, trừ khi dump RDS rồi nạp ngược vào Postgres cũ.
 
 **Migration hỏng:** `SSH_ORIGINAL_COMMAND="rollback api" ~/backlog/ci-deploy.sh`, rồi khôi phục `*-predeploy.dump` mới nhất.
 

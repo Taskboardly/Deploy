@@ -54,7 +54,10 @@ scp -i "$KEY_FILE" -q Caddyfile "ubuntu@$IP:backlog/Caddyfile"
 scp -i "$KEY_FILE" -q ci-deploy.sh "ubuntu@$IP:backlog/ci-deploy.sh"
 scp -i "$KEY_FILE" -q backup-db.sh "ubuntu@$IP:backlog/backup-db.sh"
 scp -i "$KEY_FILE" -q watchdog.sh "ubuntu@$IP:backlog/watchdog.sh"
-"${SSH[@]}" 'chmod +x backlog/ci-deploy.sh backlog/backup-db.sh backlog/watchdog.sh'
+scp -i "$KEY_FILE" -q rds-check.sh "ubuntu@$IP:backlog/rds-check.sh"
+"${SSH[@]}" 'chmod +x backlog/ci-deploy.sh backlog/backup-db.sh backlog/watchdog.sh backlog/rds-check.sh'
+# CA của RDS (api + backup kết nối DB bằng TLS có kiểm chứng chỉ)
+"${SSH[@]}" 'test -s backlog/rds-ca.pem || curl -fsSLo backlog/rds-ca.pem https://truststore.pki.rds.amazonaws.com/ap-southeast-2/ap-southeast-2-bundle.pem'
 
 # Watchdog API mỗi phút (root: cần docker + ghi error.log trong volume). Idempotent.
 "${SSH[@]}" "printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \

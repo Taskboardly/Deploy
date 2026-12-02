@@ -38,8 +38,10 @@ services:
       NODE_OPTIONS: --max-old-space-size=384
       # Caddy đứng trước → lấy IP thật cho rate limit
       TRUST_PROXY_HOPS: 1
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
-      POSTGRES_HOST: postgres
+      # DB ở RDS (DB_HOST trong .env), TLS bắt buộc: pg kiểm chứng chỉ bằng rds-ca.pem
+      # (pg 8 coi require = verify-full); Prisma migrate chỉ hiểu require nên bỏ kiểm cert.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST:?đặt DB_HOST trong .env}:5432/${POSTGRES_DB}?schema=public&sslmode=require&sslrootcert=/certs/rds-ca.pem&sslaccept=accept_invalid_certs
+      POSTGRES_HOST: ${DB_HOST}
       POSTGRES_PORT: 5432
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -47,13 +49,14 @@ services:
     volumes:
       - uploads_data:/app/uploads
       - logs_data:/app/logs
+      - ./rds-ca.pem:/certs/rds-ca.pem:ro
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
 
+  # Postgres cũ trên EC2 — không chạy nữa (profile), giữ volume để quay lại. Xem README "Quay về Postgres trên EC2".
   postgres:
+    profiles: [local-db]
     image: postgres:16-alpine
     restart: unless-stopped
     # Cấu hình nhỏ cho máy 1 GB RAM

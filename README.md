@@ -88,7 +88,8 @@ Kết nối bắt buộc TLS (`default.postgres16`), CA `rds-ca.pem` do `deploy.
 
 **Tự phục hồi:** alarm EC2 `taskboardly-recover-system` (host hỏng → Recover), `taskboardly-reboot-instance` (OS treo → Reboot).
 `watchdog.sh` (cron root mỗi phút, `/etc/cron.d/taskboardly-watchdog`): api không trả lời health 3 phút liền → restart,
-tối đa 1 lần/30 phút, ghi `context: Watchdog` vào `error.log` (→ email). Log: `/var/log/taskboardly-watchdog.log`.
+tối đa 3 lần mỗi sự cố rồi dừng chờ người xử lý (bộ đếm xoá khi api ổn ≥ 30 phút); mỗi lần ghi `context: Watchdog`
+vào `error.log` (→ email). Log: `/var/log/taskboardly-watchdog.log`; gỡ trạng thái dừng ngay: `sudo rm /run/taskboardly-watchdog/gave_up`.
 
 ## Backup database
 
